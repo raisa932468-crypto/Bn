@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Enterprise Supply Chain ERP</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js"></script>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<style>
+body{font-family:Arial;margin:0;background:#f1f5f9}
+header{background:#0f172a;color:white;padding:15px;text-align:center}
+.container{padding:20px}
+.card{background:white;padding:15px;margin-bottom:15px;border-radius:10px}
+input,select,button{padding:8px;margin:5px 0;width:100%}
+button{background:#2563eb;color:white;border:none;border-radius:5px}
+table{width:100%;border-collapse:collapse}
+th,td{border:1px solid #ddd;padding:8px}
+th{background:#e2e8f0}
+</style>
+</head>
+<body>
+
+<header><h2>Enterprise Supply Chain ERP</h2></header>
+
+<div class="container">
+
+<div id="loginCard" class="card">
+<h3>Login</h3>
+<input id="email" placeholder="Email">
+<input id="password" type="password" placeholder="Password">
+<select id="role">
+<option value="Officer">Officer</option>
+<option value="Admin">Admin</option>
+</select>
+<button onclick="register()">Register</button>
+<button onclick="login()">Login</button>
+</div>
+
+<div id="erp" style="display:none">
+
+<div class="card">
+<h3>Dashboard Analytics</h3>
+<canvas id="chart"></canvas>
+<button onclick="exportExcel()">Export Excel</button>
+</div>
+
+<div class="card">
+<h3>Create Requisition</h3>
+<input id="dept" placeholder="Department">
+<input id="item" placeholder="Item">
+<input id="qty" type="number" placeholder="Quantity">
+<input id="cost" type="number" placeholder="Cost">
+<select id="vendor">
+<option>Vendor A</option>
+<option>Vendor B</option>
+<option>Vendor C</option>
+</select>
+<button onclick="addRequisition()">Submit</button>
+</div>
+
+<div class="card">
+<h3>Requisition List</h3>
+<table id="table"></table>
+</div>
+
+</div>
+</div>
+
+<script>
+
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_DOMAIN",
+  projectId: "YOUR_PROJECT_ID",
+};
+
+firebase.initializeApp(firebaseConfig);
+const auth=firebase.auth();
+const db=firebase.firestore();
+
+let currentRole="Officer";
+
+function register(){
+auth.createUserWithEmailAndPassword(email.value,password.value)
+.then(()=>db.collection("users").doc(email.value)
+.set({role:role.value}));
+}
+
+function login(){
+auth.signInWithEmailAndPassword(email.value,password.value);
+}
+
+auth.onAuthStateChanged(user=>{
+if(user){
+db.collection("users").doc(user.email).get()
+.then(doc=>{
+currentRole=doc.data().role;
+loginCard.style.display="none";
+erp.style.display="block";
+loadData();
+});
+}
+});
+
+function addRequisition(){
+db.collection("requisitions").add({
+dept:dept.value,
+item:item.value,
+qty:qty.value,
+cost:cost.value,
+vendor:vendor.value,
+status:"Pending",
+date:new Date()
+});
+}
+
+function loadData(){
+db.collection("requisitions").onSnapshot(snapshot=>{
+table.innerHTML=`<tr>
+<th>Dept</th><th>Item</th><th>Qty</th>
+<th>Cost</th><th>Vendor</th>
+<th>Status</th><th>Action</th></tr>`;
+
+let p=0,a=0,r=0;
+
+snapshot.forEach(doc=>{
+let d=doc.data();
+let row=table.insertRow();
+row.insertCell(0).innerText=d.dept;
+row.insertCell(1).innerText=d.item;
+row.insertCell(2).innerText=d.qty;
+row.insertCell(3).innerText=d.cost;
+row.insertCell(4).innerText=d.vendor;
+row.insertCell(5).innerText=d.status;
+
+let action=row.insertCell(6);
+
+if(currentRole=="Admin"){
+action.innerHTML=`
+<button onclick="approve('${doc.id}')">Approve</button>
+<button onclick="reject('${doc.id}')">Reject</button>
+<button onclick="generatePO('${doc.id}')">PO</button>`;
+}
+
+if(d.status=="Pending")p++;
+if(d.status=="Approved")a++;
+if(d.status=="Rejected")r++;
+});
+
+updateChart(p,a,r);
+});
+}
+
+function approve(id){
+db.collection("requisitions").doc(id)
+.update({status:"Approved"});
+}
+function reject(id){
+db.collection("requisitions").doc(id)
+.update({status:"Rejected"});
+}
+
+function generatePO(id){
+db.collection("requisitions").doc(id).get()
+.then(doc=>{
+let d=doc.data();
+const {jsPDF}=window.jspdf;
+let pdf=new jsPDF();
+pdf.text("Purchase Order",20,20);
+pdf.text("Department: "+d.dept,20,30);
+pdf.text("Item: "+d.item,20,40);
+pdf.text("Qty: "+d.qty,20,50);
+pdf.text("Vendor: "+d.vendor,20,60);
+pdf.text("Cost: "+d.cost,20,70);
+pdf.save("PO_"+d.item+".pdf");
+});
+}
+
+function exportExcel(){
+db.collection("requisitions").get()
+.then(snapshot=>{
+let csv="Dept,Item,Qty,Cost,Vendor,Status\n";
+snapshot.forEach(doc=>{
+let d=doc.data();
+csv+=`${d.dept},${d.item},${d.qty},${d.cost},${d.vendor},${d.status}\n`;
+});
+let blob=new Blob([csv],{type:"text/csv"});
+let link=document.createElement("a");
+link.href=URL.createObjectURL(blob);
+link.download="ERP_Report.csv";
+link.click();
+});
+}
+
+let chart;
+function updateChart(p,a,r){
+if(chart)chart.destroy();
+chart=new Chart(document.getElementById("chart"),{
+type:'bar',
+data:{
+labels:['Pending','Approved','Rejected'],
+datasets:[{data:[p,a,r]}]
+}
+});
+}
+
+</script>
+</body>
+</html>
